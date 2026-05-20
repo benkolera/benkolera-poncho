@@ -13,6 +13,48 @@ reproduces any past release.
 [electric-brain]: https://github.com/benkolera/electric-brain
 [pack-heavy]: https://github.com/benkolera/pack-heavy
 
+## Architecture
+
+```mermaid
+flowchart LR
+    user([User])
+
+    user -->|"packheavy.benkolera.com"| alb
+    user -->|"electricbrain.benkolera.com"| alb
+
+    subgraph aws["AWS · ap-southeast-2"]
+      alb["ALB :443<br/>host-based routing"]
+
+      subgraph task["Fargate Task<br/>1024 CPU · 2048 MB · ARM64"]
+        direction TB
+        beam["BEAM<br/>benkolera_poncho release"]
+        beam --- pk["PackheavyWeb<br/>Endpoint :4000"]
+        beam --- eb["ElectricbrainWeb<br/>Endpoint :4001"]
+      end
+
+      subgraph rds["RDS db.t4g.micro · Postgres 16"]
+        direction TB
+        pkdb[("packheavy")]
+        ebdb[("electricbrain")]
+      end
+
+      alb -->|host: packheavy| pk
+      alb -->|host: electricbrain| eb
+      pk --> pkdb
+      eb --> ebdb
+    end
+
+    pk -.->|OAuth sign-in| auth0[Auth0 Tenant<br/>2 client apps]
+    eb -.->|OAuth sign-in| auth0
+    eb -.->|push events| gcal[Google<br/>Calendar API]
+```
+
+One ALB, one Fargate task, one RDS instance — both apps share every
+piece of expensive infrastructure. The boundaries that *do* exist
+(separate logical DBs, separate Auth0 client apps, separate session
+cookies + signing secrets) protect data and credentials without
+duplicating runtime.
+
 ## Why one BEAM, not two
 
 The obvious alternative is two separate Fargate services (or an
@@ -114,6 +156,30 @@ against a throwaway containerized Postgres on a separate docker
 network.
 
 ## Release workflow
+
+```mermaid
+flowchart LR
+    dev[Develop in<br/>standalone clone]
+    dev -->|"git push"| github[(GitHub<br/>electric-brain<br/>pack-heavy)]
+
+    github -->|"submodule update<br/>--remote"| bump[Bump submodule<br/>pointers in poncho]
+
+    bump -->|"git commit"| sha[New poncho<br/>SHA]
+
+    sha -->|"docker buildx"| image[ARM64 image<br/>~99 MB]
+
+    image -->|"docker push"| ecr[(ECR<br/>packheavy:&lt;sha&gt;)]
+
+    ecr -->|"pulumi up<br/>imageTag bump"| roll[ECS rolling<br/>deploy]
+
+    roll --> migrate[bin/server:<br/>migrate, then start]
+```
+
+`release.sh` runs the whole chain end-to-end; `build-and-push.sh`
+picks up from the SHA step (use it when you've manually bumped a
+submodule to a specific commit). Either way the poncho commit is
+what gets tagged and shipped — there's no "what was in the working
+dir at build time" ambiguity.
 
 The release.sh script wraps the typical "ship the latest of
 everything" flow:
