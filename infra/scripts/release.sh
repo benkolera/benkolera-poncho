@@ -21,7 +21,7 @@ PONCHO_REPO=$(cd "${SCRIPT_DIR}/../.." && pwd)
 cd "${PONCHO_REPO}"
 
 echo "→ Fetching submodules"
-git submodule update --init --remote --recursive --no-fetch=false
+git submodule update --init --remote --recursive
 
 # Detect whether either submodule's checked-out SHA differs from the
 # parent commit's pinned SHA. `git diff` against the working index
