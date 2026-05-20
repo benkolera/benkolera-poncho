@@ -6,7 +6,7 @@ config:
   # in the same Fargate task as packheavy via the poncho release.
   packheavy:electricbrainSubdomain: electricbrain
   packheavy:hostedZoneId: Z3C8FISDEC6QOG
-  packheavy:imageTag: "4fb9151"
+  packheavy:imageTag: "b72a5ba"
   packheavy:running: "true"
   packheavy:enableAuth0: "true"
   # Electricbrain Google Calendar OAuth credentials (Calendar API
@@ -54,5 +54,9 @@ config:
     secure: v1:3XA1Oyv/D1Xhz96L:r59W1D8vlR9g4HKymDrBoqUNJO/UN5pMwLHafBGF8qpqbLQuKSDFMty87Flacrz1Ibq9BH7sTQxvCNLXwrUpdg70DjLCENUvobE+qRYOep8=
   packheavy:allowedEmails:
     secure: v1:w7+/mZiyrw4u8eGa:ub0md/wxgI2mxcZb8SjxkwZ3DJGyFCmQv4fz3FiGVDBqxnT0E66yZ+CKusnwIZD4Ce2jcQOPYxyNwSoY
+  packheavy:electricbrainGoogleClientId:
+    secure: v1:iIEgcPsi4Jrq2DPK:zDELBw8ff6CRZWrbg9il4yUk7EdmFqtj1F/bNoI5Gaji4mHzpy9lMD31gcGi70K1RRVC73B+FDsKPImWM8wwXoZsq0xU0IOAomxcgKCEXN2L/bJPfyTOFg==
+  packheavy:electricbrainGoogleClientSecret:
+    secure: v1:km0wmdMDw48nrnej:nlRY6TzKoIbVI2FcFxgat7vybdmVMvBGMr4rb2xTZCpzwkEEWQIU78KbvXFlIkahmgvd
 secretsprovider: awskms://alias/packheavy-pulumi?region=ap-southeast-2
 encryptedkey: AQICAHjGDgitXKPBo0Y/3uXDmWS3c91I03BZHJkHV3NDE/mTSAHtJ49HcwoyO05RTk1/eofyAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMR/HLIT7F22rxA1RSAgEQgDvLZS0gJKYFU4DKFEicBOtaSOenBNDOASWP4ba1VMMdrR7qpMzr1z/+DoDN9iID/hFg1qhXBoVISGrF8g==
