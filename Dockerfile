@@ -1,17 +1,17 @@
 # syntax=docker/dockerfile:1.7
 #
 # Multi-stage build for the benkolera-poncho bundle (electricbrain +
-# packheavy in one BEAM release).
-#
-# IMPORTANT: the build context is the PARENT directory of this repo
-# (~/src/gh/benkolera/), so that electricbrain/, packheavy/, and
-# benkolera-poncho/ are all visible to COPY. Invoke as:
+# packheavy in one BEAM release). Build context is this repo itself;
+# `electricbrain/` and `packheavy/` are git submodules pinned by the
+# parent commit. Invoke as:
 #
 #   docker buildx build --platform linux/arm64 \
-#     -f benkolera-poncho/Dockerfile \
+#     -f Dockerfile \
 #     -t <ecr-url>:<tag> .
 #
-# from ~/src/gh/benkolera/. The build-and-push.sh script handles this.
+# from the repo root. The build-and-push.sh script handles this and
+# also `git submodule update --init` first to make sure the submodule
+# checkouts match the committed SHAs.
 
 ARG ELIXIR_VERSION=1.19.5
 ARG OTP_VERSION=28.0.2
@@ -84,19 +84,19 @@ COPY packheavy/lib packheavy/lib
 RUN cd packheavy && mix assets.deploy
 
 # ── poncho: deps + release ──
-# Path deps to ../electricbrain and ../packheavy resolve correctly inside
+# Path deps to ./electricbrain and ./packheavy resolve correctly inside
 # the build context. Poncho's mix.exs has no top-level Phoenix/Ash deps;
 # they come transitively. Mix will reuse the already-compiled bytecode
-# from the dep directories' own _build trees where possible.
-COPY benkolera-poncho/mix.exs benkolera-poncho/
-COPY benkolera-poncho/mix.lock* benkolera-poncho/
-COPY benkolera-poncho/config benkolera-poncho/config
-RUN cd benkolera-poncho && mix deps.get --only prod && mix deps.compile
+# from the submodule directories' own _build trees where possible.
+COPY mix.exs ./
+COPY mix.lock* ./
+COPY config config
+RUN mix deps.get --only prod && mix deps.compile
 
-COPY benkolera-poncho/lib benkolera-poncho/lib
-COPY benkolera-poncho/rel benkolera-poncho/rel
+COPY lib lib
+COPY rel rel
 
-RUN cd benkolera-poncho && mix release benkolera_poncho
+RUN mix release benkolera_poncho
 
 # ---------- runtime ----------
 FROM ${RUNNER_IMAGE} AS runtime
@@ -117,7 +117,7 @@ RUN groupadd --system --gid 1000 app && \
     chown app:app /app
 USER app:app
 
-COPY --from=builder --chown=app:app /workspace/benkolera-poncho/_build/prod/rel/benkolera_poncho ./
+COPY --from=builder --chown=app:app /workspace/_build/prod/rel/benkolera_poncho ./
 
 # Endpoints' ports come from PACKHEAVY_PORT and ELECTRICBRAIN_PORT
 # (set in the ECS task definition). EXPOSE both so the local docker

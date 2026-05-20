@@ -1,0 +1,6 @@
+[submodule "electricbrain"]
+	path = electricbrain
+	url = git@github.com:benkolera/electric-brain.git
+[submodule "packheavy"]
+	path = packheavy
+	url = git@github.com:benkolera/pack-heavy.git

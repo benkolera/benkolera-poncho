@@ -1,9 +1,6 @@
-# NOTE: this file is the source of truth, but Docker reads .dockerignore
-# from the BUILD CONTEXT ROOT, not next to the Dockerfile. Since our build
-# context is the parent directory (~/src/gh/benkolera/), build-and-push.sh
-# symlinks this file to ../.dockerignore for the duration of the build.
-# If invoking `docker build` manually, symlink it yourself first or copy
-# it to the parent.
+# Build context = this repo (the poncho), with electricbrain/ and
+# packheavy/ as git submodules. Docker reads this file from the
+# build-context root, which is now the repo root, so no symlink dance.
 
 # Per-repo build artifacts
 **/_build/
@@ -22,15 +19,10 @@
 # Local dev databases / data
 **/priv/static/cache_manifest.json
 
-# Git internals (huge in mature repos)
+# Submodule .git pointer files and own .git internals — huge and
+# irrelevant to the build.
 **/.git/
 **/.github/
 
-# Sibling repos we don't bundle
-apportion/
-butts/
-butts22/
-huckster/
-miryoku_zmk/
-typing_tutor/
-virtualmem/
+# Infra not needed at build time
+infra/

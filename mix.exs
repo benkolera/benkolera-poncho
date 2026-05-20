@@ -19,15 +19,17 @@ defmodule BenkoleraPoncho.MixProject do
     ]
   end
 
-  # Poncho deps: both Phoenix apps as path deps. Their transitive deps
-  # (phoenix, ash, ecto, etc.) come along automatically; Mix resolves a
-  # single version per dep across both. If a version conflict surfaces,
-  # bump the offending app's mix.exs in its own repo and re-run
-  # `mix deps.get` here.
+  # Poncho deps: both Phoenix apps as path deps pointing at git
+  # submodules under ./electricbrain/ and ./packheavy/. The submodule
+  # SHAs in the parent commit pin exactly what's deployed — see
+  # `git submodule status`. Transitive deps (phoenix, ash, ecto, …)
+  # come along automatically; Mix resolves a single version per dep
+  # across both. If a version conflict surfaces, bump the offending
+  # app's mix.exs in its own repo, push, and bump the submodule here.
   defp deps do
     [
-      {:electricbrain, path: "../electricbrain"},
-      {:packheavy, path: "../packheavy"}
+      {:electricbrain, path: "electricbrain"},
+      {:packheavy, path: "packheavy"}
     ]
   end
 
@@ -51,8 +53,8 @@ defmodule BenkoleraPoncho.MixProject do
       # output to the right priv/static. The release packages each app's
       # priv/ separately, so digests stay scoped per app.
       "assets.deploy": [
-        "cmd --cd ../electricbrain mix assets.deploy",
-        "cmd --cd ../packheavy mix assets.deploy"
+        "cmd --cd electricbrain mix assets.deploy",
+        "cmd --cd packheavy mix assets.deploy"
       ]
     ]
   end

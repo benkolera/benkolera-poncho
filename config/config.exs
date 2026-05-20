@@ -12,5 +12,5 @@ import Config
 # semantics of `Config.config/2` keep both `:esbuild, :electricbrain` and
 # `:esbuild, :packheavy` entries (and same for tailwind) — they live under
 # different sub-keys.
-import_config "../../electricbrain/config/config.exs"
-import_config "../../packheavy/config/config.exs"
+import_config "../electricbrain/config/config.exs"
+import_config "../packheavy/config/config.exs"
