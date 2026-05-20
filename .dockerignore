@@ -1,0 +1,36 @@
+# NOTE: this file is the source of truth, but Docker reads .dockerignore
+# from the BUILD CONTEXT ROOT, not next to the Dockerfile. Since our build
+# context is the parent directory (~/src/gh/benkolera/), build-and-push.sh
+# symlinks this file to ../.dockerignore for the duration of the build.
+# If invoking `docker build` manually, symlink it yourself first or copy
+# it to the parent.
+
+# Per-repo build artifacts
+**/_build/
+**/deps/
+**/node_modules/
+**/.elixir_ls/
+**/cover/
+**/erl_crash.dump
+**/.tmp-screenshots/
+
+# Editor and OS junk
+**/.DS_Store
+**/.idea/
+**/.vscode/
+
+# Local dev databases / data
+**/priv/static/cache_manifest.json
+
+# Git internals (huge in mature repos)
+**/.git/
+**/.github/
+
+# Sibling repos we don't bundle
+apportion/
+butts/
+butts22/
+huckster/
+miryoku_zmk/
+typing_tutor/
+virtualmem/

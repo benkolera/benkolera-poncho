@@ -1,0 +1,58 @@
+config:
+  aws:region: ap-southeast-2
+  packheavy:domain: benkolera.com
+  packheavy:subdomain: packheavy
+  # Electricbrain hostname — second subdomain on the shared ALB. Bundled
+  # in the same Fargate task as packheavy via the poncho release.
+  packheavy:electricbrainSubdomain: electricbrain
+  packheavy:hostedZoneId: Z3C8FISDEC6QOG
+  packheavy:imageTag: "4fb9151"
+  packheavy:running: "true"
+  packheavy:enableAuth0: "true"
+  # Electricbrain Google Calendar OAuth credentials (Calendar API
+  # scopes — separate OAuth client from the Auth0 Google sign-in
+  # connection). Provision the client manually in Google Cloud
+  # Console, then:
+  #
+  #   pulumi config set --secret packheavy:electricbrainGoogleClientId     <client-id>
+  #   pulumi config set --secret packheavy:electricbrainGoogleClientSecret <client-secret>
+  #
+  # If unset, the Settings page's calendar Connect button reports
+  # "not configured" until the values land.
+  # When enableAuth0 is flipped to "true", set the following first
+  # (the identity stack errors loudly if any are missing):
+  #
+  #   pulumi config set --secret packheavy:allowedEmails         "you@example.com,other@example.com"
+  #   pulumi config set --secret packheavy:googleClientId        <from console.cloud.google.com>
+  #   pulumi config set --secret packheavy:googleClientSecret    <from console.cloud.google.com>
+  #   pulumi config set --secret packheavy:auth0Domain           <tenant>.<region>.auth0.com
+  #   pulumi config set --secret packheavy:auth0MgmtClientId     <Auth0 M2M client>
+  #   pulumi config set --secret packheavy:auth0MgmtClientSecret <Auth0 M2M client secret>
+  #
+  # Order of operations:
+  #   1. `pulumi up` once with enableAuth0=false to provision ALB/ACM/etc.
+  #   2. Sign up at auth0.com (creates the tenant). Create a Machine-to-
+  #      Machine application authorised for the Auth0 Management API
+  #      with read/create/update/delete on clients, connections,
+  #      actions, and triggers. That M2M's domain/client_id/client_secret
+  #      become the three auth0 secrets above.
+  #   3. Flip enableAuth0=true, set the six secrets above.
+  #   4. `pulumi up` — provisions the Auth0 application, the Google
+  #      connection, and the post-login allowlist Action.
+  #   5. `pulumi stack output auth0GoogleRedirectUri` → register that URL
+  #      as the redirect URI in your Google OAuth client.
+
+  packheavy:googleClientId:
+    secure: v1:MM8U+oOMUBr0VVsc:XDUKS7If6DuKN2DOyk5KEJu7fX/m3IFLVj03xn5ZwI6+y3BL6FLZ97JYYjHIyMc89lDDZDABup902TU7UyqV1h8gGKFth/kkrbIDUX/PyjrhAoZxKP0vyg==
+  packheavy:googleClientSecret:
+    secure: v1:bswnNYSXFjrmLGBj:BkL5VSq+HXo8WbEDM402eunOVwwZ4uD+9qBc4WbqXcTkuHmH7MoiFw+kG4Epw1HLOZ1W
+  packheavy:auth0Domain:
+    secure: v1:/EwKrUz7dvn15JpZ:S1oCl/jTAWlKlxM53yrOjpCxr1SKrJouy8wmzahs4NyoNzGHDL01N7a13ze0KrvGAw==
+  packheavy:auth0MgmtClientId:
+    secure: v1:PEb1syOo44NxyK5/:y6ezDPitXVeAlxmQoWuEClDZfTTHTivI3KTMTniA1pdRrQklX1vcxXIjJO1o4F3D
+  packheavy:auth0MgmtClientSecret:
+    secure: v1:3XA1Oyv/D1Xhz96L:r59W1D8vlR9g4HKymDrBoqUNJO/UN5pMwLHafBGF8qpqbLQuKSDFMty87Flacrz1Ibq9BH7sTQxvCNLXwrUpdg70DjLCENUvobE+qRYOep8=
+  packheavy:allowedEmails:
+    secure: v1:w7+/mZiyrw4u8eGa:ub0md/wxgI2mxcZb8SjxkwZ3DJGyFCmQv4fz3FiGVDBqxnT0E66yZ+CKusnwIZD4Ce2jcQOPYxyNwSoY
+secretsprovider: awskms://alias/packheavy-pulumi?region=ap-southeast-2
+encryptedkey: AQICAHjGDgitXKPBo0Y/3uXDmWS3c91I03BZHJkHV3NDE/mTSAHtJ49HcwoyO05RTk1/eofyAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMR/HLIT7F22rxA1RSAgEQgDvLZS0gJKYFU4DKFEicBOtaSOenBNDOASWP4ba1VMMdrR7qpMzr1z/+DoDN9iID/hFg1qhXBoVISGrF8g==
