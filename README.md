@@ -275,6 +275,9 @@ Modules in `infra/src/`:
 - `compute.ts` — ECS Fargate cluster + task definition (1024 CPU /
   2048 MB, ARM64, two port mappings) + service registered with
   both target groups, rolling deploy with 100% minimum healthy.
+  Also provisions the private `electricbrain-notes-*` S3 bucket
+  (SSE-AES256, versioned, public access blocked) and grants the
+  task role Get/Put/Delete on its `/notes/*` prefix.
 - `edge.ts` — ACM cert (SAN'd for both subdomains), ALB,
   HTTP→HTTPS redirect listener, HTTPS listener with default
   forward to packheavy and a host-header rule for electricbrain,
@@ -310,6 +313,12 @@ noted):
   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (Google Calendar push
   — if absent, the Settings page reports "not configured" when a
   user tries to connect).
+- **Electricbrain note image uploads**: `NOTES_BUCKET`, `AWS_REGION`.
+  When `NOTES_BUCKET` is set, electricbrain stores note image bytes
+  in the private `electricbrain-notes-*` bucket via presigned GETs
+  at render time. Credentials come from the ECS task role
+  (`packheavy-task-s3-notes` inline policy grants Get/Put/Delete on
+  `/notes/*`).
 
 All injected by the ECS task definition (`infra/src/compute.ts`);
 secret-shaped ones come from SecretsManager via the task execution

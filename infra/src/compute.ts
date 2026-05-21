@@ -15,6 +15,11 @@ interface Args {
     // electricbrain Google Calendar OAuth client_id (non-secret — public
     // identifier visible in OAuth request URLs; injected as plain env).
     electricbrainGoogleClientId?: pulumi.Output<string>;
+    // electricbrain VAPID web-push keys. Public key is non-secret (the
+    // browser receives it to subscribe). Subject is a contact mailto:.
+    // Private key flows through SecretsManager — see appSecrets.
+    electricbrainVapidPublicKey?: pulumi.Output<string>;
+    electricbrainVapidSubject?: pulumi.Output<string>;
     imageTag: string;
     privateSubnetIds: pulumi.Output<string[]>;
     appSecurityGroupId: pulumi.Output<string>;
@@ -55,6 +60,33 @@ export function buildCompute(args: Args): ComputeResult {
     }
 
     const region = aws.config.region!;
+    const accountId = aws.getCallerIdentity().then((id) => id.accountId);
+
+    // Private bucket for electricbrain note image uploads. Trellis writes
+    // through ImageStore.S3 (server-side resize + thumbnail) and serves via
+    // presigned GETs at render time; nothing is ever public.
+    const electricbrainNotesBucket = new aws.s3.BucketV2("electricbrain-notes", {
+        bucket: pulumi.interpolate`electricbrain-notes-${accountId}-${region}`,
+        forceDestroy: false,
+    });
+
+    new aws.s3.BucketPublicAccessBlock("electricbrain-notes-pab", {
+        bucket: electricbrainNotesBucket.id,
+        blockPublicAcls: true,
+        blockPublicPolicy: true,
+        ignorePublicAcls: true,
+        restrictPublicBuckets: true,
+    });
+
+    new aws.s3.BucketServerSideEncryptionConfigurationV2("electricbrain-notes-sse", {
+        bucket: electricbrainNotesBucket.id,
+        rules: [{ applyServerSideEncryptionByDefault: { sseAlgorithm: "AES256" } }],
+    });
+
+    new aws.s3.BucketVersioningV2("electricbrain-notes-versioning", {
+        bucket: electricbrainNotesBucket.id,
+        versioningConfiguration: { status: "Enabled" },
+    });
 
     const taskExecRole = new aws.iam.Role("packheavy-task-exec", {
         assumeRolePolicy: JSON.stringify({
@@ -73,7 +105,7 @@ export function buildCompute(args: Args): ComputeResult {
     // Allow the execution role to read all SecretsManager secrets
     // referenced in the task definition's `secrets:` block. Both apps'
     // SKB+TSS+Auth0 secrets plus the RDS master secret plus electricbrain's
-    // Google client secret.
+    // Google client secret plus electricbrain's VAPID private key.
     new aws.iam.RolePolicy("packheavy-task-exec-secrets", {
         role: taskExecRole.id,
         policy: pulumi
@@ -83,12 +115,21 @@ export function buildCompute(args: Args): ComputeResult {
                 args.appSecrets.electricbrain.secretKeyBase.arn,
                 args.appSecrets.electricbrain.tokenSigningSecret.arn,
                 args.appSecrets.electricbrainGoogleClientSecret.arn,
+                args.appSecrets.electricbrainVapidPrivateKey.arn,
                 args.database.masterUserSecretArn,
                 args.identity.packheavy.clientSecretArn,
                 args.identity.electricbrain.clientSecretArn,
             ])
             .apply(([
-                phSkb, phTss, ebSkb, ebTss, ebGoogle, master, phAuth, ebAuth,
+                phSkb,
+                phTss,
+                ebSkb,
+                ebTss,
+                ebGoogle,
+                ebVapid,
+                master,
+                phAuth,
+                ebAuth,
             ]) =>
                 JSON.stringify({
                     Version: "2012-10-17",
@@ -102,6 +143,7 @@ export function buildCompute(args: Args): ComputeResult {
                                 ebSkb,
                                 ebTss,
                                 ebGoogle,
+                                ebVapid,
                                 master ?? "",
                                 phAuth ?? "",
                                 ebAuth ?? "",
@@ -146,6 +188,24 @@ export function buildCompute(args: Args): ComputeResult {
         }),
     });
 
+    // electricbrain note image uploads. Get/Put/Delete on the /notes/*
+    // prefix only — no ListBucket needed (the app addresses by full key).
+    new aws.iam.RolePolicy("packheavy-task-s3-notes", {
+        role: taskRole.id,
+        policy: electricbrainNotesBucket.arn.apply((arn) =>
+            JSON.stringify({
+                Version: "2012-10-17",
+                Statement: [
+                    {
+                        Effect: "Allow",
+                        Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+                        Resource: `${arn}/notes/*`,
+                    },
+                ],
+            }),
+        ),
+    });
+
     const logGroup = new aws.cloudwatch.LogGroup("packheavy", {
         name: "/ecs/packheavy",
         retentionInDays: 14,
@@ -157,6 +217,13 @@ export function buildCompute(args: Args): ComputeResult {
     // string through to ECS env when absent so the poncho's runtime.exs
     // sees GOOGLE_CLIENT_ID unset and skips Google config.
     const ebGoogleClientId = args.electricbrainGoogleClientId ?? pulumi.output("");
+
+    // VAPID public key + subject — both non-sensitive. Default to empty
+    // strings so the env passthrough behaves like Google's: poncho's
+    // runtime.exs only configures :web_push_elixir when the public key
+    // is set; if absent, electricbrain's Settings page shows a warning.
+    const ebVapidPublicKey = args.electricbrainVapidPublicKey ?? pulumi.output("");
+    const ebVapidSubject = args.electricbrainVapidSubject ?? pulumi.output("");
 
     const taskDef = new aws.ecs.TaskDefinition("packheavy", {
         family: "packheavy",
@@ -176,6 +243,7 @@ export function buildCompute(args: Args): ComputeResult {
                 args.appSecrets.electricbrain.secretKeyBase.arn,
                 args.appSecrets.electricbrain.tokenSigningSecret.arn,
                 args.appSecrets.electricbrainGoogleClientSecret.arn,
+                args.appSecrets.electricbrainVapidPrivateKey.arn,
                 args.database.masterUserSecretArn,
                 args.database.host,
                 args.database.port.apply((p) => (p === undefined ? "" : String(p))),
@@ -188,6 +256,9 @@ export function buildCompute(args: Args): ComputeResult {
                 args.identity.domain,
                 args.identity.issuer,
                 ebGoogleClientId,
+                ebVapidPublicKey,
+                ebVapidSubject,
+                electricbrainNotesBucket.bucket,
             ])
             .apply(([
                 img,
@@ -196,6 +267,7 @@ export function buildCompute(args: Args): ComputeResult {
                 ebSkbArn,
                 ebTssArn,
                 ebGoogleSecretArn,
+                ebVapidPrivateSecretArn,
                 masterArn,
                 dbHost,
                 dbPort,
@@ -208,6 +280,9 @@ export function buildCompute(args: Args): ComputeResult {
                 authDomain,
                 authIssuer,
                 ebGoogleId,
+                ebVapidPub,
+                ebVapidSub,
+                notesBucket,
             ]) => {
                 // Shared DB env vars consumed by the poncho's runtime.exs
                 // (one RDS instance, two logical databases — names below
@@ -230,6 +305,11 @@ export function buildCompute(args: Args): ComputeResult {
                     { name: "ELECTRICBRAIN_HOST", value: args.electricbrainFqdn },
                     { name: "ELECTRICBRAIN_PORT", value: "4001" },
                     { name: "ELECTRICBRAIN_DATABASE_NAME", value: args.electricbrainDatabaseName },
+                    // Note image uploads. ImageStore.S3 activates when
+                    // NOTES_BUCKET is set; AWS_REGION is read by ex_aws's
+                    // default credential chain.
+                    { name: "NOTES_BUCKET", value: notesBucket },
+                    { name: "AWS_REGION", value: region },
                 ];
 
                 const packheavyAuth0Env = phAuthClientId
@@ -252,6 +332,20 @@ export function buildCompute(args: Args): ComputeResult {
                 // the poncho's runtime.exs guards on its presence.
                 const electricbrainGoogleEnv = ebGoogleId
                     ? [{ name: "GOOGLE_CLIENT_ID", value: ebGoogleId }]
+                    : [];
+
+                // VAPID public key + subject. Both are non-sensitive
+                // (the public key is given to browser clients to
+                // subscribe). Omitted when the user hasn't configured
+                // notifications — runtime.exs guards on the public key.
+                const electricbrainVapidEnv = ebVapidPub
+                    ? [
+                          { name: "ELECTRICBRAIN_VAPID_PUBLIC_KEY", value: ebVapidPub },
+                          {
+                              name: "ELECTRICBRAIN_VAPID_SUBJECT",
+                              value: ebVapidSub || "mailto:admin@example.com",
+                          },
+                      ]
                     : [];
 
                 const packheavySecrets = [
@@ -292,6 +386,17 @@ export function buildCompute(args: Args): ComputeResult {
                     ? [{ name: "GOOGLE_CLIENT_SECRET", valueFrom: ebGoogleSecretArn }]
                     : [];
 
+                // VAPID private key, paired with the public key. Only
+                // wired when the public key is set.
+                const electricbrainVapidSecrets = ebVapidPub
+                    ? [
+                          {
+                              name: "ELECTRICBRAIN_VAPID_PRIVATE_KEY",
+                              valueFrom: ebVapidPrivateSecretArn,
+                          },
+                      ]
+                    : [];
+
                 return JSON.stringify([
                     {
                         name: "app",
@@ -308,6 +413,7 @@ export function buildCompute(args: Args): ComputeResult {
                             ...packheavyAuth0Env,
                             ...electricbrainAuth0Env,
                             ...electricbrainGoogleEnv,
+                            ...electricbrainVapidEnv,
                         ],
                         secrets: [
                             ...sharedDbSecrets,
@@ -316,6 +422,7 @@ export function buildCompute(args: Args): ComputeResult {
                             ...packheavyAuth0Secrets,
                             ...electricbrainAuth0Secrets,
                             ...electricbrainGoogleSecrets,
+                            ...electricbrainVapidSecrets,
                         ],
                         logConfiguration: {
                             logDriver: "awslogs",
