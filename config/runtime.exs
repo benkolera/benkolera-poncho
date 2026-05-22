@@ -174,5 +174,20 @@ if config_env() == :prod do
           raise("Missing environment variable `GOOGLE_CLIENT_SECRET`!")
   end
 
+  # Electricbrain note image uploads — S3 adapter is wired when
+  # NOTES_BUCKET is present (set by infra/src/compute.ts). Without it,
+  # the app falls back to the in-process Memory adapter, which only
+  # makes sense in dev/test. AWS credentials come from the default
+  # chain (ECS task role in prod).
+  if notes_bucket = System.get_env("NOTES_BUCKET") do
+    config :electricbrain,
+      notes_image_store_adapter: Electricbrain.Notes.ImageStore.S3,
+      notes_image_store: [
+        bucket: notes_bucket,
+        region: System.get_env("AWS_REGION") || "ap-southeast-2",
+        presign_ttl: String.to_integer(System.get_env("NOTES_PRESIGN_TTL", "3600"))
+      ]
+  end
+
   config :electricbrain, :dns_cluster_query, System.get_env("ELECTRICBRAIN_DNS_CLUSTER_QUERY")
 end
