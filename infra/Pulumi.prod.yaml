@@ -2,11 +2,11 @@ config:
   aws:region: ap-southeast-2
   packheavy:domain: benkolera.com
   packheavy:subdomain: packheavy
-  # Electricbrain hostname — second subdomain on the shared ALB. Bundled
-  # in the same Fargate task as packheavy via the poncho release.
+  # Electricbrain hostname — second subdomain served by Caddy on the same
+  # host, routed to the electricbrain BEAM endpoint via the poncho release.
   packheavy:electricbrainSubdomain: electricbrain
   packheavy:hostedZoneId: Z3C8FISDEC6QOG
-  packheavy:imageTag: "b72a5ba"
+  packheavy:imageTag: "d429ef1"
   packheavy:running: "true"
   packheavy:enableAuth0: "true"
   # Electricbrain Google Calendar OAuth credentials (Calendar API
@@ -53,10 +53,20 @@ config:
   packheavy:auth0MgmtClientSecret:
     secure: v1:3XA1Oyv/D1Xhz96L:r59W1D8vlR9g4HKymDrBoqUNJO/UN5pMwLHafBGF8qpqbLQuKSDFMty87Flacrz1Ibq9BH7sTQxvCNLXwrUpdg70DjLCENUvobE+qRYOep8=
   packheavy:allowedEmails:
-    secure: v1:w7+/mZiyrw4u8eGa:ub0md/wxgI2mxcZb8SjxkwZ3DJGyFCmQv4fz3FiGVDBqxnT0E66yZ+CKusnwIZD4Ce2jcQOPYxyNwSoY
+    secure: v1:g6MsTIxyFK9AAij2:4aepzDIuy+rj+erTtNc11uH0RSh3gG0r3b8K9CXRl4NkYtgLi0D82fJKG1QN71d6nDzGBeYl08hLNRVscfsOgngLYfUhtP7lKEtUGgnv9R2rj9Uq
   packheavy:electricbrainGoogleClientId:
     secure: v1:iIEgcPsi4Jrq2DPK:zDELBw8ff6CRZWrbg9il4yUk7EdmFqtj1F/bNoI5Gaji4mHzpy9lMD31gcGi70K1RRVC73B+FDsKPImWM8wwXoZsq0xU0IOAomxcgKCEXN2L/bJPfyTOFg==
   packheavy:electricbrainGoogleClientSecret:
     secure: v1:km0wmdMDw48nrnej:nlRY6TzKoIbVI2FcFxgat7vybdmVMvBGMr4rb2xTZCpzwkEEWQIU78KbvXFlIkahmgvd
+  packheavy:electricbrainVapidPublicKey:
+    secure: v1:dutUpoMj2sgkcb3I:q2agZgqbSb6t3aTkjAvkcT8XzuDescCpmNZtyzjojmPf+8Bcxq0TfOxBpJDjpBL0AocEEOttQ9pS5xyx44ZF426aF2i6ypqGWWPvK2X6YJPjY1VJI2+3heoG0/g1y8ZxKxhWv8kk4Q==
+  packheavy:electricbrainVapidPrivateKey:
+    secure: v1:pjNjooRdZLTzAbn/:73aQae2xLPxlDzPnI7BSQY5asWYOWhRbOD87j1spxPMtTF/jzpYzqPljxsTbNpa67mzlIB5iSl1rRnc=
+  packheavy:electricbrainVapidSubject:
+    secure: v1:qBKnqImWrM3noLF9:SBEKHA1tVzpxJp0mk4IIcRgzHK/nUV195vELNCf0v16SZBxHQmwYA85+gw==
+  packheavy:electricbrainOuraClientId:
+    secure: v1:SNkC3bPw2OPtvXIN:uWkKa2a5VYXbMZ9B/nUO+C7SAuyAUgHVV7+43v02TfyD2AoKYbkoKCJfEREGtJ19mEsPBg==
+  packheavy:electricbrainOuraClientSecret:
+    secure: v1:qBcdcQBLU0YsY6xH:kH4RCtpikZrXnSnOMc2dj8KAq+z3a8BXnMqRBTA4GRtxy67kVbZCBJnDJNcd1dWvt0dw9Bha2s+x6nI=
 secretsprovider: awskms://alias/packheavy-pulumi?region=ap-southeast-2
 encryptedkey: AQICAHjGDgitXKPBo0Y/3uXDmWS3c91I03BZHJkHV3NDE/mTSAHtJ49HcwoyO05RTk1/eofyAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMR/HLIT7F22rxA1RSAgEQgDvLZS0gJKYFU4DKFEicBOtaSOenBNDOASWP4ba1VMMdrR7qpMzr1z/+DoDN9iID/hFg1qhXBoVISGrF8g==

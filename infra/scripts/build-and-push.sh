@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 #
 # Build the bundled poncho ARM64 Docker image (electricbrain + packheavy
-# in one BEAM), push to ECR, set the new tag in Pulumi config, and run
-# `pulumi up` to roll the ECS service.
+# in one BEAM), push to ECR, then roll the EC2 host onto the new tag WITHOUT
+# a `pulumi up`.
+#
+# The deploy is: overwrite the `/poncho/image-tag` SSM parameter with the
+# new tag, keep Pulumi config in sync so a future `pulumi up` doesn't
+# revert it, then fire an SSM Run Command that restarts poncho.service on
+# the host. run.sh on the box re-reads the SSM tag, `docker pull`s it, and
+# the container self-migrates on boot before serving. Whole thing ~30s.
 #
 # Build context is the poncho repo itself. `electricbrain/` and
 # `packheavy/` are git submodules whose SHAs are pinned by the current
@@ -16,8 +22,8 @@
 # Env overrides:
 #   AWS_REGION   (default: ap-southeast-2)
 #   STACK        (default: prod)
-#   PLATFORM     (default: linux/arm64 — matches Fargate runtimePlatform)
-#   SKIP_DEPLOY  (set to any value to skip `pulumi config set` + `pulumi up`)
+#   PLATFORM     (default: linux/arm64 — matches the host's ARM64 arch)
+#   SKIP_DEPLOY  (set to any value to skip the SSM tag update + restart)
 #   IMAGE_NAME   (default: packheavy — kept as the ECR repo name for
 #                 Pulumi-state continuity even though the image bundles
 #                 both apps)
@@ -81,14 +87,44 @@ if [[ -n "${SKIP_DEPLOY:-}" ]]; then
 
 Done (deploy skipped). To roll out manually:
 
+  aws ssm put-parameter --name /poncho/image-tag --type String --overwrite \\
+    --value ${TAG} --region ${AWS_REGION}
   pulumi -C ${INFRA_DIR} config set packheavy:imageTag ${TAG}
-  pulumi -C ${INFRA_DIR} up
+  INSTANCE_ID=\$(pulumi -C ${INFRA_DIR} stack output hostInstanceId --stack ${STACK})
+  aws ssm send-command --region ${AWS_REGION} --instance-ids \$INSTANCE_ID \\
+    --document-name AWS-RunShellScript \\
+    --parameters 'commands=["systemctl restart poncho.service"]'
 EOF
   exit 0
 fi
 
-echo "→ Setting packheavy:imageTag=${TAG}"
+# Keep both the live SSM param (what the host reads) and Pulumi config
+# (what a future `pulumi up` would reassert) pointing at the new tag.
+echo "→ Updating /poncho/image-tag SSM parameter"
+aws ssm put-parameter --name /poncho/image-tag --type String --overwrite \
+  --value "${TAG}" --region "${AWS_REGION}" >/dev/null
+
+echo "→ Syncing packheavy:imageTag=${TAG} in Pulumi config"
 pulumi -C "${INFRA_DIR}" config set packheavy:imageTag "${TAG}" --stack "${STACK}"
 
-echo "→ pulumi up"
-pulumi -C "${INFRA_DIR}" up --stack "${STACK}" --yes
+INSTANCE_ID=$(pulumi -C "${INFRA_DIR}" stack output hostInstanceId --stack "${STACK}")
+if [[ -z "${INSTANCE_ID}" || "${INSTANCE_ID}" == "null" ]]; then
+  echo "✗ hostInstanceId is empty — is the stack running? Run \`pulumi up\` first." >&2
+  exit 1
+fi
+
+echo "→ Restarting poncho.service on ${INSTANCE_ID} via SSM"
+CMD_ID=$(aws ssm send-command --region "${AWS_REGION}" --instance-ids "${INSTANCE_ID}" \
+  --document-name AWS-RunShellScript \
+  --parameters 'commands=["systemctl restart poncho.service"]' \
+  --query 'Command.CommandId' --output text)
+
+echo "→ Waiting for restart (command ${CMD_ID})"
+aws ssm wait command-executed --region "${AWS_REGION}" \
+  --command-id "${CMD_ID}" --instance-id "${INSTANCE_ID}" || true
+aws ssm get-command-invocation --region "${AWS_REGION}" \
+  --command-id "${CMD_ID}" --instance-id "${INSTANCE_ID}" \
+  --query '{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}'
+
+echo "✓ Deployed ${TAG}. Tail app logs with:"
+echo "    aws ssm start-session --target ${INSTANCE_ID}  # then: journalctl -u poncho -f"

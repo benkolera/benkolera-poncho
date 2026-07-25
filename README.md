@@ -1,9 +1,9 @@
 # benkolera-poncho
 
 Deployment shell that bundles [electric-brain] and [pack-heavy] into one
-BEAM release, running in one Fargate task behind one ALB. Each app keeps
-its own repo, its own CI, and its own standalone dev workflow — this
-repo only exists to ship them together.
+BEAM release, running in one container on a single small EC2 host behind
+Caddy. Each app keeps its own repo, its own CI, and its own standalone
+dev workflow — this repo only exists to ship them together.
 
 Both apps live here as git submodules; the parent commit pins the
 exact SHA of each. Whatever this repo is checked out at IS what's
@@ -19,27 +19,28 @@ reproduces any past release.
 flowchart LR
     user([User])
 
-    user -->|"packheavy.benkolera.com"| alb
-    user -->|"electricbrain.benkolera.com"| alb
+    user -->|"packheavy.benkolera.com"| caddy
+    user -->|"electricbrain.benkolera.com"| caddy
 
     subgraph aws["AWS · ap-southeast-2"]
-      alb["ALB :443<br/>host-based routing"]
-
-      subgraph task["Fargate Task<br/>1024 CPU · 2048 MB · ARM64"]
+      subgraph host["EC2 t4g.small · public subnet · EIP"]
         direction TB
-        beam["BEAM<br/>benkolera_poncho release"]
-        beam --- pk["PackheavyWeb<br/>Endpoint :4000"]
-        beam --- eb["ElectricbrainWeb<br/>Endpoint :4001"]
+        caddy["Caddy :443<br/>TLS + host routing"]
+        subgraph ctr["poncho container (--network host)"]
+          beam["BEAM<br/>benkolera_poncho release"]
+          beam --- pk["PackheavyWeb<br/>Endpoint :4000"]
+          beam --- eb["ElectricbrainWeb<br/>Endpoint :4001"]
+        end
+        caddy -->|host: packheavy| pk
+        caddy -->|host: electricbrain| eb
       end
 
-      subgraph rds["RDS db.t4g.micro · Postgres 16"]
+      subgraph rds["RDS db.t4g.micro · Postgres 16 · private"]
         direction TB
         pkdb[("packheavy")]
         ebdb[("electricbrain")]
       end
 
-      alb -->|host: packheavy| pk
-      alb -->|host: electricbrain| eb
       pk --> pkdb
       eb --> ebdb
     end
@@ -49,38 +50,31 @@ flowchart LR
     eb -.->|push events| gcal[Google<br/>Calendar API]
 ```
 
-One ALB, one Fargate task, one RDS instance — both apps share every
-piece of expensive infrastructure. The boundaries that *do* exist
+One host, one container, one RDS instance — both apps share every
+piece of infrastructure. The boundaries that *do* exist
 (separate logical DBs, separate Auth0 client apps, separate session
 cookies + signing secrets) protect data and credentials without
 duplicating runtime.
 
 ## Why one BEAM, not two
 
-The obvious alternative is two separate Fargate services (or an
+The obvious alternative is two separate containers/hosts (or an
 umbrella with clustered nodes). For a couple of personal apps with
 near-zero traffic, that's strictly more cost and operational surface
-for no benefit:
+for no benefit — one BEAM on one host serves both apps, all users,
+all background jobs, and all LiveView sockets on a ~$46/mo footprint
+(see `infra/README.md` for the line-item breakdown).
 
-| Cost line                  | Single bundled task | Two separate tasks |
-| -------------------------- | ------------------- | ------------------ |
-| Fargate compute (ARM64)    | ~$30/mo (1024/2048) | ~$30/mo each (×2)  |
-| RDS db.t4g.micro           | $15 (one instance)  | $15 (still shared) |
-| ALB                        | $22 base + LCU      | $22 base + LCU     |
-| NAT gateway                | $32                 | $32                |
-| **Approximate total**      | **~$100/mo**        | **~$130/mo**       |
-
-The actual delta is small in absolute dollars but **the two-task
-shape buys nothing** at this scale:
+The two-container shape buys nothing at this scale:
 
 - Both apps run *all the time* — there's no autoscaling decision to
-  make. A single steady task is the right shape.
+  make. A single steady process is the right shape.
 - Crash isolation is theoretical: a panic in either supervision tree
   is just as recoverable inside one BEAM (the offending app
   restarts; OTP doesn't take down siblings). Worst case both
   endpoints reboot, ~5s downtime.
 - Cross-deploy concerns are nil: deploys are manual, infrequent, and
-  serialized through the same ECS service either way.
+  serialized through the same host either way.
 - Independent versioning is preserved by the submodule pins, not by
   separate runtime processes.
 
@@ -91,7 +85,7 @@ and even deployed standalone (`mix phx.server` from
 
 If/when one app's traffic justifies horizontal scaling, libcluster
 (via DNSCluster, already in both apps' deps) can fan a single image
-across multiple Fargate tasks without any of this needing to
+across multiple hosts/tasks without any of this needing to
 change — the per-app PubSub names + cookie keys are already
 collision-free.
 
@@ -170,7 +164,7 @@ flowchart LR
 
     image -->|"docker push"| ecr[(ECR<br/>packheavy:&lt;sha&gt;)]
 
-    ecr -->|"pulumi up<br/>imageTag bump"| roll[ECS rolling<br/>deploy]
+    ecr -->|"SSM param bump<br/>+ SSM restart"| roll[host: docker pull<br/>+ restart poncho.service]
 
     roll --> migrate[bin/server:<br/>migrate, then start]
 ```
@@ -203,8 +197,11 @@ That does:
      checkouts).
    - Pushes to the existing `packheavy` ECR repo with the poncho's
      short git SHA as the tag.
-   - `pulumi config set packheavy:imageTag <sha>` and `pulumi up` —
-     ECS rolls the task with the new image.
+   - Overwrites the `/poncho/image-tag` SSM parameter (and Pulumi
+     config, to keep them in sync) with the new SHA, then fires an SSM
+     Run Command that restarts `poncho.service` on the host — which
+     `docker pull`s the new tag and self-migrates on boot. No `pulumi
+     up` needed for app deploys.
 
 For an explicit electricbrain SHA (not the tip):
 
@@ -218,8 +215,8 @@ git commit -m "Pin electricbrain to <sha> for X"
 ```
 
 `SKIP_DEPLOY=1` on `build-and-push.sh` builds + pushes the image to
-ECR but skips `pulumi up`, useful for verifying the build before
-rolling the service.
+ECR but skips the SSM tag bump + restart, useful for verifying the
+build before rolling the host.
 
 AWS access: both scripts need `AWS_PROFILE` in the env (typically
 `AdministratorAccess-…`) and a valid SSO session (`aws sso login`).
@@ -227,17 +224,17 @@ Pulumi reads the same creds chain.
 
 ## Routing
 
-One ALB, two host-based listener rules → two target groups → one
-Fargate task on two container ports:
+Caddy on the host reverse-proxies by host header to the two BEAM
+endpoints on localhost (the container runs `--network host`):
 
-| Host                            | Container port | App           |
+| Host                            | Proxied to     | App           |
 | ------------------------------- | -------------- | ------------- |
-| `packheavy.benkolera.com`       | 4000           | packheavy     |
-| `electricbrain.benkolera.com`   | 4001           | electricbrain |
+| `packheavy.benkolera.com`       | 127.0.0.1:4000 | packheavy     |
+| `electricbrain.benkolera.com`   | 127.0.0.1:4001 | electricbrain |
 
-The task definition exposes both ports; the ECS service registers
-the task with both target groups. One ACM cert with SANs for both
-subdomains, two Route53 A-records aliasing the ALB.
+Caddy terminates TLS with free Let's Encrypt certs (auto-renewed;
+no ACM). Two Route53 A-records point both subdomains at the host's
+Elastic IP.
 
 ## Database
 
@@ -258,37 +255,35 @@ poncho and renaming would orphan the state).
 
 Modules in `infra/src/`:
 
-- `network.ts` — VPC across 2 AZs, public + private subnets, app
-  + ALB + DB security groups, S3 gateway endpoint, interface
-  endpoints for ECR/SecretsManager/CloudWatch, single NAT (~$32/mo
-  while running, $0 when parked).
-- `database.ts` — RDS db.t4g.micro with managed master password
-  (auto-rotated into SecretsManager).
+- `network.ts` — VPC across 2 AZs, public + private subnets, host SG
+  (80/443 from the world) + DB SG. **No NAT gateway and no interface
+  VPC endpoints** — the public-subnet host reaches AWS + Auth0 +
+  Google directly over the Internet Gateway.
+- `database.ts` — RDS db.t4g.micro (private subnets) with managed
+  master password (auto-rotated into SecretsManager).
 - `registry.ts` — ECR repo `packheavy`, 10-image lifecycle limit.
 - `secrets.ts` — random SecretsManager secrets for each app's
-  `SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET`, plus a SecretsManager
-  wrapper around the user-provided electricbrain Google Calendar
-  client secret.
+  `SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET`, plus SecretsManager
+  wrappers around the user-provided electricbrain Google Calendar
+  client secret and VAPID private key.
 - `identity.ts` — Auth0 tenant + two separate `auth0.Client`
   resources (one per app, both with their subdomain as callback +
   logout URL), shared Google connection + email-allowlist Action.
-- `compute.ts` — ECS Fargate cluster + task definition (1024 CPU /
-  2048 MB, ARM64, two port mappings) + service registered with
-  both target groups, rolling deploy with 100% minimum healthy.
-  Also provisions the private `electricbrain-notes-*` S3 bucket
-  (SSE-AES256, versioned, public access blocked) and grants the
-  task role Get/Put/Delete on its `/notes/*` prefix.
-- `edge.ts` — ACM cert (SAN'd for both subdomains), ALB,
-  HTTP→HTTPS redirect listener, HTTPS listener with default
-  forward to packheavy and a host-header rule for electricbrain,
-  Route53 A-aliases.
+- `host.ts` — the whole compute + edge layer: one `t4g.small` EC2
+  host (public subnet, EIP), its IAM instance profile (ECR pull,
+  SecretsManager read, S3 notes, SSM), a cloud-init `user-data` that
+  installs Docker + Caddy and runs the poncho container, the
+  `/poncho/image-tag` SSM parameter, the private `electricbrain-notes-*`
+  S3 bucket (SSE-AES256, versioned, public access blocked), and the
+  two Route53 A-records → the EIP.
 - `scripts/bootstrap-state.sh` — one-shot creator for the S3 state
   bucket + KMS key (historical; safe to ignore unless re-bootstrapping
   the AWS account).
 
-Park/unpark to save NAT + Fargate + RDS costs when not in use:
+Park/unpark to save EC2 + RDS costs when not in use:
 `npm run park` / `npm run unpark` (sets `packheavy:running=false/true`
-and runs `pulumi up`).
+and runs `pulumi up`). Park ~$7/mo, running ~$46/mo — see
+`infra/README.md`.
 
 ## Environment variables
 
@@ -316,10 +311,10 @@ noted):
 - **Electricbrain note image uploads**: `NOTES_BUCKET`, `AWS_REGION`.
   When `NOTES_BUCKET` is set, electricbrain stores note image bytes
   in the private `electricbrain-notes-*` bucket via presigned GETs
-  at render time. Credentials come from the ECS task role
-  (`packheavy-task-s3-notes` inline policy grants Get/Put/Delete on
+  at render time. Credentials come from the host's IAM instance role
+  (`poncho-host-app` inline policy grants Get/Put/Delete on
   `/notes/*`).
 
-All injected by the ECS task definition (`infra/src/compute.ts`);
-secret-shaped ones come from SecretsManager via the task execution
-role.
+All materialised into the container's env file by the host's `run.sh`
+(`infra/src/host.ts`); secret-shaped ones are fetched from
+SecretsManager at container start via the instance role.

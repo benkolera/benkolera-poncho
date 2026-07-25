@@ -174,6 +174,19 @@ if config_env() == :prod do
           raise("Missing environment variable `GOOGLE_CLIENT_SECRET`!")
   end
 
+  # Oura ring OAuth (electricbrain only — feeds the meals adaptive
+  # TDEE and daily calorie-burn metrics). Optional: the meal settings
+  # card hides itself when unset. Register the app at
+  # https://cloud.ouraring.com/oauth/applications with redirect URI
+  # https://<electricbrain host>/oauth/oura/callback.
+  if oura_client_id = System.get_env("OURA_CLIENT_ID") do
+    config :electricbrain,
+      oura_client_id: oura_client_id,
+      oura_client_secret:
+        System.get_env("OURA_CLIENT_SECRET") ||
+          raise("Missing environment variable `OURA_CLIENT_SECRET`!")
+  end
+
   # Electricbrain note image uploads — S3 adapter is wired when
   # NOTES_BUCKET is present (set by infra/src/compute.ts). Without it,
   # the app falls back to the in-process Memory adapter, which only
@@ -187,6 +200,21 @@ if config_env() == :prod do
         region: System.get_env("AWS_REGION") || "ap-southeast-2",
         presign_ttl: String.to_integer(System.get_env("NOTES_PRESIGN_TTL", "3600"))
       ]
+  end
+
+  # Web push (VAPID) — electricbrain-only. Generated once via
+  # `mix generate.vapid.keys` and stored in Pulumi config. If
+  # ELECTRICBRAIN_VAPID_PUBLIC_KEY is unset, the Settings page shows a
+  # "not configured" warning and the notification scheduler still
+  # runs but sends to zero subscriptions.
+  if vapid_public_key = System.get_env("ELECTRICBRAIN_VAPID_PUBLIC_KEY") do
+    config :web_push_elixir,
+      vapid_public_key: vapid_public_key,
+      vapid_private_key:
+        System.get_env("ELECTRICBRAIN_VAPID_PRIVATE_KEY") ||
+          raise("Missing environment variable `ELECTRICBRAIN_VAPID_PRIVATE_KEY`!"),
+      vapid_subject:
+        System.get_env("ELECTRICBRAIN_VAPID_SUBJECT") || "mailto:admin@example.com"
   end
 
   config :electricbrain, :dns_cluster_query, System.get_env("ELECTRICBRAIN_DNS_CLUSTER_QUERY")

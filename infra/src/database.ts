@@ -9,7 +9,7 @@ interface Args {
 
 export interface DatabaseResult {
     endpoint: pulumi.Output<string | undefined>;
-    // Pieces consumed by the ECS task definition. compute.ts wires
+    // Pieces consumed by the host's run.sh (host.ts), which wires
     // DATABASE_PASSWORD from masterUserSecretArn (via JSON key `password`).
     host: pulumi.Output<string | undefined>;
     port: pulumi.Output<number | undefined>;

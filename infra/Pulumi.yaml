@@ -1,5 +1,5 @@
 name: packheavy-infra
-description: Packheavy AWS infrastructure (ECS Fargate + RDS + VPC endpoints)
+description: Packheavy AWS infrastructure (EC2 host + Caddy + RDS)
 runtime:
   name: nodejs
   options:

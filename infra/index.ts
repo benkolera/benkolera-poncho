@@ -4,8 +4,7 @@ import { buildNetwork } from "./src/network.ts";
 import { buildSecrets } from "./src/secrets.ts";
 import { buildDatabase } from "./src/database.ts";
 import { buildRegistry } from "./src/registry.ts";
-import { buildCompute } from "./src/compute.ts";
-import { buildEdge } from "./src/edge.ts";
+import { buildHost } from "./src/host.ts";
 import { buildIdentity } from "./src/identity.ts";
 
 // The Pulumi project name in Pulumi.yaml is still "packheavy" so this
@@ -32,12 +31,19 @@ const config = {
     auth0MgmtClientId: cfg.getSecret("auth0MgmtClientId"),
     auth0MgmtClientSecret: cfg.getSecret("auth0MgmtClientSecret"),
     // electricbrain Google Calendar OAuth (Calendar API scopes — distinct
-    // from the Auth0 Google sign-in connection above). Provisioned
-    // manually in Google Cloud Console; provide both values here as
-    // Pulumi secrets. If absent, the calendar Connect button in
-    // electricbrain reports "not configured" until set.
+    // from the Auth0 Google sign-in connection above).
     electricbrainGoogleClientId: cfg.getSecret("electricbrainGoogleClientId"),
     electricbrainGoogleClientSecret: cfg.getSecret("electricbrainGoogleClientSecret"),
+    // electricbrain web push (VAPID). Generate the keypair locally with
+    // `mix generate.vapid.keys` and set all three here.
+    electricbrainVapidPublicKey: cfg.getSecret("electricbrainVapidPublicKey"),
+    electricbrainVapidPrivateKey: cfg.getSecret("electricbrainVapidPrivateKey"),
+    electricbrainVapidSubject: cfg.getSecret("electricbrainVapidSubject"),
+    // electricbrain Oura OAuth (daily calorie burn -> meals adaptive
+    // TDEE). Register at cloud.ouraring.com/oauth/applications with
+    // redirect URI https://<electricbrain fqdn>/oauth/oura/callback.
+    electricbrainOuraClientId: cfg.getSecret("electricbrainOuraClientId"),
+    electricbrainOuraClientSecret: cfg.getSecret("electricbrainOuraClientSecret"),
 };
 
 const packheavyFqdn = `${config.subdomain}.${config.domain}`;
@@ -54,14 +60,17 @@ const network = buildNetwork({ running: config.running });
 
 const registry = buildRegistry();
 
-// electricbrainGoogleClientSecret is required by buildSecrets even
-// when enableAuth0 / Google Calendar are unwired — the SecretsManager
-// secret resource still gets created (with empty content) so its ARN
-// can be referenced by compute.ts unconditionally. Default to empty
-// string when the user hasn't set it yet.
+// electricbrainGoogleClientSecret / VapidPrivateKey are required by
+// buildSecrets even when unwired — the SecretsManager secret resources
+// still get created (with empty content) so their ARNs can be referenced
+// unconditionally. Default to empty string when unset.
 const secrets = buildSecrets({
     electricbrainGoogleClientSecret:
         config.electricbrainGoogleClientSecret ?? pulumi.output(""),
+    electricbrainVapidPrivateKey:
+        config.electricbrainVapidPrivateKey ?? pulumi.output(""),
+    electricbrainOuraClientSecret:
+        config.electricbrainOuraClientSecret ?? pulumi.output(""),
 });
 
 const database = buildDatabase({
@@ -82,42 +91,29 @@ const identity = buildIdentity({
     auth0MgmtClientSecret: config.auth0MgmtClientSecret,
 });
 
-const compute = buildCompute({
+const host = buildHost({
     running: config.running,
     packheavyFqdn,
     electricbrainFqdn,
     packheavyDatabaseName,
     electricbrainDatabaseName,
     electricbrainGoogleClientId: config.electricbrainGoogleClientId,
+    electricbrainVapidPublicKey: config.electricbrainVapidPublicKey,
+    electricbrainVapidSubject: config.electricbrainVapidSubject,
+    electricbrainOuraClientId: config.electricbrainOuraClientId,
     imageTag: config.imageTag,
-    privateSubnetIds: network.privateSubnetIds,
-    appSecurityGroupId: network.appSecurityGroupId,
+    domain: config.domain,
+    hostedZoneId: config.hostedZoneId,
+    publicSubnetIds: network.publicSubnetIds,
+    hostSecurityGroupId: network.hostSecurityGroupId,
     repository: registry.repository,
     appSecrets: secrets,
     database,
     identity,
 });
 
-const edge = buildEdge({
-    running: config.running,
-    packheavyFqdn,
-    electricbrainFqdn,
-    domain: config.domain,
-    hostedZoneId: config.hostedZoneId,
-    publicSubnetIds: network.publicSubnetIds,
-    vpcId: network.vpcId,
-    albSecurityGroupId: network.albSecurityGroupId,
-});
-
-// Wire compute → ALB target groups after both exist. No-op when parked.
-if (config.running) {
-    compute.attachToTargetGroups({
-        packheavyTgArn: edge.packheavyTargetGroupArn,
-        electricbrainTgArn: edge.electricbrainTargetGroupArn,
-    });
-}
-
-export const albDnsName = edge.albDnsName;
+export const hostPublicIp = host.publicIp;
+export const hostInstanceId = host.instanceId;
 export const ecrRepositoryUrl = registry.repository.repositoryUrl;
 export const databaseEndpoint = database.endpoint;
 export const packheavyAuth0ClientId = identity.packheavy.clientId;
@@ -126,7 +122,6 @@ export const auth0Domain = identity.domain;
 export const auth0Issuer = identity.issuer;
 // Convenience: paste this URL into your Google OAuth client's
 // "Authorised redirect URIs" after `pulumi up` provisions Auth0.
-// Same value for both apps — single Google connection in the tenant.
 export const auth0GoogleRedirectUri = identity.googleRedirectUri;
 export const packheavyUrl = pulumi.interpolate`https://${packheavyFqdn}`;
 export const electricbrainUrl = pulumi.interpolate`https://${electricbrainFqdn}`;

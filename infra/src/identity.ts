@@ -85,8 +85,8 @@ export function buildIdentity(args: Args): IdentityResult {
     // ===== Packheavy app — existing resources, do not rename =====
     // Renaming any of these Pulumi resource IDs forces a replace which
     // rotates the Auth0 client_id/secret (breaking active sessions) and
-    // the SecretsManager ARN (breaking the ECS task's `secrets:` ref
-    // until the next deploy).
+    // the SecretsManager ARN (breaking the host's secret fetch in
+    // run.sh until the next deploy).
 
     const packheavyApp = new auth0.Client(
         "packheavy",
